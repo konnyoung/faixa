@@ -1,0 +1,95 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using System.Xml.Linq;
+using static Faixa.TitleDoc;
+
+namespace Faixa;
+
+public partial class MainWindow
+{
+    /// <summary>Copiar e colar, organizar, agrupar, estilos, galeria de animações e tocar a prévia.</summary>
+    public IEnumerable<(string Name, bool Ok)> RibbonTest(string dir)
+    {
+        XElement O(string n) => doc.AllObjects().FirstOrDefault(x => Str(x, "Name") == n); Rect Bx(string n) => Renderer.Box(O(n)); byte[] Pic(string b = null, double t = 0) => ren.Png(b, t);
+        List<XElement> AnimsOf(string n, string b = "TransitionIn") => Anims(doc.Root, b).Where(a => Str(a, "Object") == n).ToList(); void Hit(ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject => LogicalTreeHelper.GetChildren(o).OfType<DependencyObject>().SelectMany(c => (c is T t ? new[] { t } : Array.Empty<T>()).Concat(All<T>(c)));
+        void Pump(double s) { var end = DateTime.Now.AddSeconds(s); do { Dispatcher.Invoke(() => { }, DispatcherPriority.Background); Thread.Sleep(5); } while (DateTime.Now < end); }
+        SetDoc(TitleDoc.New(), null); Mode(false); tabs.SelectedIndex = 0; UpdateLayout();
+
+        // ---- copiar, recortar e colar
+        Select(O("Marca")); CopyObj(); int n0 = doc.AllObjects().Count(); PasteObj(); yield return ("colar no mesmo título cria outro nome e desloca", doc.AllObjects().Count() == n0 + 1 && Str(sel, "Name") == "Marca 1" && Renderer.Box(sel).X == Bx("Marca").X + 20 && XNode.DeepEquals(sel.Element(Ed + "Keyframes"), O("Marca").Element(Ed + "Keyframes"))); Undo();
+        var was = Pic(); Select(O("Cargo")); CutObj(); yield return ("recortar tira do título", O("Cargo") == null); Select(O("Nome")); PasteObj(); yield return ("colar de volta mantém nome, lugar e desenho", O("Cargo") != null && Program.Diff(was, Pic()) == 0);
+        var png = Path.Combine(dir, "figura.png"); File.WriteAllBytes(png, new Renderer(Examples.Tarja()).Png(null, 0, .1)); Edit(() => Insert("Image", png), true, true); string img = Str(sel, "Name"), src = Str(Prop(sel, "Bitmap").Element("Bitmap"), "Source"); AddAnim("Fly"); CopyObj(); SetDoc(TitleDoc.New(), null); PasteObj();
+        yield return ("colar em outro título leva a imagem e a animação", doc.ImageData(src)?.Length > 100 && AnimsOf(img).Count == 1 && O(img) != null);
+        SetDoc(TitleDoc.New(), null); Edit(() => Follow.Start(O("Painel"), O("Nome")), true); Select(O("Painel")); CopyObj(); SetDoc(new TitleDoc { Root = new XElement("Composition", new XAttribute("Width", "1920"), new XAttribute("Height", "1080")) }, null); PasteObj(); yield return ("colar onde a camada seguida não existe solta o vínculo", sel != null && Follow.Target(sel) == null && sel.Attribute(Follow.Of) == null);
+
+        // ---- salvar como
+        SetDoc(TitleDoc.New(), null); string one = Path.Combine(dir, "um.faixa"), two = Path.Combine(dir, "dois.faixa"); SaveTo(one); var raw = File.ReadAllBytes(one); Edit(() => O("Nome").SetAttributeValue("Text", "Outra versão")); SaveTo(two); string In(string f) => Str(TitleDoc.Load(f).AllObjects().First(x => Str(x, "Name") == "Nome"), "Text");
+        yield return ("salvar como cria outro arquivo e não mexe no primeiro", In(two) == "Outra versão" && In(one) == "Nome do convidado" && File.ReadAllBytes(one).SequenceEqual(raw) && path == two && !dirty && status.Text.Contains("dois.faixa"));
+        Edit(() => O("Nome").SetAttributeValue("Text", "Terceira")); Save(false); yield return ("depois, Salvar grava no arquivo novo", In(two) == "Terceira" && File.ReadAllBytes(one).SequenceEqual(raw)); yield return ("Salvar como está no menu Arquivo", FileMenu().Any(x => x.Item1 == Tr("Salvar como...")));
+        Undo(); File.SetAttributes(two, FileAttributes.ReadOnly); bool fail = false; try { SaveTo(two); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { fail = true; } File.SetAttributes(two, FileAttributes.Normal); yield return ("se o disco recusar, o título continua como não salvo", fail && dirty && In(two) == "Terceira"); dirty = false;
+
+        // ---- números: digitar, setas e rolagem
+        SetDoc(TitleDoc.New(), null); tabs.SelectedIndex = 2; Select(O("Painel")); UpdateLayout(); held = System.Windows.Input.ModifierKeys.None; string Shadow(string a) => Str(Prop(O("Painel"), "Effects").Element("Effect"), a); double Ang() { var v = Vec(Prop(O("Painel"), "Effects").Element("Effect"), "Offset", 0, 0); return (Math.Atan2(v[1], v[0]) * 180 / Math.PI + 360) % 360; }
+        void TypeIn(string k, string v) { numbers[k].Box.Text = v; typing?.Invoke(); } void Wheel(UIElement on, int delta) => on.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = UIElement.PreviewMouseWheelEvent }); string A = Slot("Sombra/Ângulo °"), D = Slot("Sombra/Distância"), X = Slot("Posição/X"); bool Near(double a, double b) => Math.Abs(a - b) < .02;
+        TypeIn(A, "95"); bool typed = Near(Ang(), 95) && All<Slider>(tabBody[Tr("Efeitos")]).First(q => q.Tag as string == A).Value == 95; Undo(); yield return ("ângulo da sombra digitado, e um desfazer volta", typed && Near(Ang(), 90)); TypeIn(A, "12,5"); yield return ("aceita vírgula", Near(Ang(), 12.5)); TypeIn(A, "abc"); yield return ("texto inválido volta ao valor", numbers[A].Box.Text == "12.5" && Near(Ang(), 12.5)); TypeIn(A, "-45"); yield return ("ângulo negativo dá a volta", Near(Ang(), 315));
+        TypeIn(A, "359"); int before = undo.Count; Bump(A, 1); Bump(A, 1); Bump(A, 1); yield return ("setas andam de 1 em 1, passam de 359 para 0 e juntam o desfazer", Near(Ang(), 2) && undo.Count == before + 1); Undo(); yield return ("desfazer volta o ajuste inteiro", Near(Ang(), 359)); held = System.Windows.Input.ModifierKeys.Shift; Bump(A, -1); held = System.Windows.Input.ModifierKeys.Control; Bump(A, -1); held = System.Windows.Input.ModifierKeys.None; yield return ("Shift anda 10 e Ctrl anda 0,1", Near(Ang(), 348.9) && numbers[A].Box.Text == "348.9");
+        TypeIn(D, "150"); yield return ("distância digitada passa do fim do controle", Near(Math.Sqrt(Vec(Prop(O("Painel"), "Effects").Element("Effect"), "Offset", 0, 0).Sum(v => v * v)), 150)); BuildProps(); yield return ("e continua lá quando a aba é refeita", numbers[D].Box.Text == "150"); TypeIn(Slot("Sombra/Desfoque"), "7"); yield return ("desfoque digitado", Shadow("BlurAmount") == "7");
+        slid = default; Wheel(numbers[A].Box, 120); Wheel(All<Slider>(tabBody[Tr("Efeitos")]).First(q => q.Tag as string == A), 240); yield return ("rolagem ajusta em cima do número e do controle", Near(Ang(), 351.9)); Wheel(numbers[A].Box, 40); Wheel(numbers[A].Box, 40); bool part = Near(Ang(), 351.9); Wheel(numbers[A].Box, 40); yield return ("rolagem fina soma até um passo", part && Near(Ang(), 352.9)); slid = DateTime.Now; Wheel(numbers[A].Box, 120); yield return ("com a faixa andando, a rolagem não muda números no caminho", Near(Ang(), 352.9)); slid = default; SnapWindow(Path.Combine(dir, "numeros.png"));
+        tabs.SelectedIndex = 1; UpdateLayout(); double x0 = Bx("Painel").X; before = undo.Count; Bump(X, 1); Bump(X, 1); Wheel(numbers[X].Box, -360); yield return ("campo comum também anda, num só desfazer", Near(Bx("Painel").X, x0 - 1) && undo.Count == before + 1 && numbers[X].Box.Text == Say(x0 - 1)); burst = null; TypeIn(X, "10"); numbers[X].Box.Text = "50"; Bump(Slot("Posição/Y"), 1); yield return ("ajustar um campo grava antes o que foi digitado em outro", Near(Bx("Painel").X, 50)); numbers[X].Box.Text = "77"; numbers[X].Sync(null); yield return ("Esc desiste do que foi digitado", numbers[X].Box.Text == "50" && typing == null && Near(Bx("Painel").X, 50));
+        TypeIn(Slot("Cantos/Raio"), "0"); before = undo.Count; Bump(Slot("Cantos/Raio"), -1); yield return ("limite aparece no campo", numbers[Slot("Cantos/Raio")].Box.Text == "0" && O("Painel").Attribute("Radius") == null); Select(O("Marca")); before = undo.Count; Bump(X, 1); Select(O("Painel")); Bump(X, 1); yield return ("trocar de objeto começa outro desfazer", undo.Count == before + 2);
+        tabs.SelectedIndex = 3; Select(O("Nome")); sbBox.SelectedIndex = 0; Seek(.5); UpdateLayout(); double r0 = ValueOf(sel, "Rot", 0); before = undo.Count; yield return ("na linha do tempo, setas ajustam o número aberto num só desfazer", line.TestStep("Rot", 0, 1, 1, 1) && Near(ValueOf(sel, "Rot", 0), r0 + 3) && undo.Count == before + 1); held = null; tabs.SelectedIndex = 0; UpdateLayout();
+
+        // ---- renomear na lista de camadas
+        SetDoc(TitleDoc.New(), null); Edit(() => Follow.Start(O("Painel"), O("Nome")), true); Select(O("Cargo")); Left = -4000; ShowActivated = false; ShowInTaskbar = false; Show(); UpdateLayout(); before = undo.Count; BeginRename(O("Nome")); bool open = nameBox.Visibility == Visibility.Visible && nameBox.Text == "Nome" && sel == O("Nome"); nameBox.Text = "  Convidado  "; EndRename(true);
+        yield return ($"renomear na lista leva junto vínculo, lista e campo Nome", open && O("Convidado") != null && O("Nome") == null && Follow.Target(O("Painel")) == O("Convidado") && nameBox.Visibility != Visibility.Visible && sel == O("Convidado") && undo.Count == before + 1 && All<TextBox>(tabBody[Tr("Formato")]).Any(t => t.Text == "Convidado") && layerRows.Any(r => r.Row is StackPanel q && q.Children.OfType<TextBlock>().Any(t => t.Text == "Convidado")));
+        BeginRename(O("Convidado")); nameBox.Text = "Cargo"; EndRename(true, false); yield return ("nome repetido não entra e avisa", O("Convidado") != null && doc.AllObjects().Count(x => Str(x, "Name") == "Cargo") == 1 && Said(status.Text, "Já existe")); BeginRename(O("Convidado")); nameBox.Text = "x"; EndRename(false); BeginRename(O("Convidado")); nameBox.Text = " "; EndRename(true); yield return ("Esc ou vazio deixam o nome como estava", O("Convidado") != null && undo.Count == before + 1);
+        BeginRename(O("Cargo")); nameBox.Text = "Função"; path = Path.Combine(dir, "nome.faixa"); Save(false); yield return ("salvar no meio da digitação grava o nome novo", TitleDoc.Load(Path.Combine(dir, "nome.faixa")).AllObjects().Any(x => Str(x, "Name") == "Função")); Undo(); Undo(); yield return ("desfazer volta os nomes", O("Nome") != null && O("Cargo") != null && Follow.Target(O("Painel")) == O("Nome"));
+        Select(O("Nome")); Group(new() { O("Nome") }); foreach (TreeViewItem ti in tree.Items) ti.IsExpanded = false; UpdateLayout(); BeginRename(O("Nome")); bool deep = nameBox.Visibility == Visibility.Visible; nameBox.Text = "Dentro"; EndRename(true); yield return ("camada dentro de grupo fechado também", deep && O("Dentro") != null); yield return ("Renomear está no botão direito", LayerMenu(sel).Items.OfType<MenuItem>().Any(i => i.Header is TextBlock h && h.Text == Tr("Renomear"))); BeginRename(sel); SnapWindow(Path.Combine(dir, "renomear.png")); EndRename(false); Hide();
+
+        // ---- alinhar e encaixar
+        SetDoc(TitleDoc.New(), null); foreach (var o in doc.AllObjects().ToList()) foreach (var b in new[] { "TransitionIn", "TransitionOut" }) foreach (var q in KeyProps) SetTrack(o, b, q.Id, new()); Select(O("Painel")); var s0 = Bx("Painel"); Align("Center"); Align("Middle"); yield return ("centralizar no título", Math.Abs(Bx("Painel").X + s0.Width / 2 - 960) < .1 && Math.Abs(Bx("Painel").Y + s0.Height / 2 - 540) < .1);
+        Align("Right"); Align("Bottom"); yield return ("encostar embaixo, à direita", Math.Abs(Bx("Painel").Right - 1920) < .1 && Math.Abs(Bx("Painel").Bottom - 1080) < .1); DockTo("Top"); yield return ("encaixar em cima, na largura toda", Bx("Painel") == new Rect(0, 0, 1920, s0.Height)); while (undo.Count > 0) Undo();
+
+        // ---- agrupar
+        SetDoc(TitleDoc.New(), null); var full = Pic(); var mid = Pic("TransitionIn", .4); Group(Objects(doc.Root).Where(x => Str(x, "Name") is "Nome" or "Cargo").ToList()); yield return ("agrupar com animação não muda o desenho, parado nem andando", sel.Name == "Layer" && Objects(Inner(sel)).Count() == 2 && Program.Diff(full, Pic()) < 30 && Program.Diff(mid, Pic("TransitionIn", .4)) < 30);
+        Ungroup(); yield return ("desagrupar devolve tudo como era", !doc.AllObjects().Any(x => x.Name == "Layer") && doc.AllObjects().Count() == n0 && Program.Diff(full, Pic()) == 0 && Program.Diff(mid, Pic("TransitionIn", .4)) == 0);
+        foreach (var o in doc.AllObjects().ToList()) foreach (var b in new[] { "TransitionIn", "TransitionOut" }) foreach (var q in KeyProps) SetTrack(o, b, q.Id, new()); foreach (var sb in doc.Root.Elements("Storyboard").ToList()) sb.Remove(); Edit(() => Follow.Start(O("Painel"), O("Nome")), true); full = Pic(); Group(Objects(doc.Root).ToList()); var gb = Renderer.Box(sel);
+        yield return ($"parado, a camada abraça os objetos com a sombra ({gb.Width:0} x {gb.Height:0})", gb.Width < 1200 && Program.Diff(full, Pic()) < 30); double pw = Bx("Painel").Width; Edit(() => { O("Nome").SetAttributeValue("Text", "Nome bem maior que o outro"); Follow.TextChanged(O("Nome")); }); yield return ("dentro da camada, o vínculo continua", Bx("Painel").Width > pw + 20);
+
+        // ---- estilos
+        SetDoc(TitleDoc.New(), null); tabs.SelectedIndex = 5; Select(O("Painel")); UpdateLayout(); SnapWindow(Path.Combine(dir, "estilos-forma.png")); Select(O("Nome")); UpdateLayout(); SnapWindow(Path.Combine(dir, "estilos-texto.png")); string Col(string n) => Str(Prop(O(n), "Fill")?.Element("Brush"), "Color");
+        var ready = All<UniformGrid>(tabBody[Tr("Estilos")]).Last(); string txt = Str(O("Nome"), "Text"), font = Str(O("Nome"), "FontFamily"), size = Str(O("Nome"), "FontSize"), heavy = Str(O("Nome"), "FontWeight"); Hit((Button)ready.Children[4]); yield return ("estilo pronto troca a cor e a sombra, sem mexer no texto nem na fonte", Col("Nome") == "#FFFFD23F" && O("Nome").Element("TextBlock.Effects") != null && (txt, font, size, heavy) == (Str(O("Nome"), "Text"), Str(O("Nome"), "FontFamily"), Str(O("Nome"), "FontSize"), Str(O("Nome"), "FontWeight")));
+        Hit(All<Button>(tabBody[Tr("Estilos")]).First()); Select(O("Cargo")); Hit(All<Button>(tabBody[Tr("Estilos")]).ElementAt(1)); yield return ("copiar o estilo de um texto para outro", Col("Cargo") == "#FFFFD23F" && Str(O("Cargo"), "FontSize") == size && Str(O("Cargo"), "Text") != txt); Select(O("Painel")); Hit(All<Button>(tabBody[Tr("Estilos")]).ElementAt(1)); yield return ("de texto para forma vão só cor e sombra", Col("Painel") == "#FFFFD23F" && O("Painel").Attribute("FontSize") == null);
+        doc.ExportGtzip(Path.Combine(dir, "estilos.gtzip"), Thumb()); yield return ("estilos saem iguais no GTZIP", Program.Diff(Pic(), new Renderer(TitleDoc.Load(Path.Combine(dir, "estilos.gtzip"))).Png(null, 0)) < 200);
+
+        // ---- galeria
+        SetDoc(TitleDoc.New(), null); tabs.SelectedIndex = 3; foreach (var q in KeyProps) SetTrack(O("Nome"), "TransitionIn", q.Id, new()); Select(O("Nome")); time = .9; ToggleButton Anim(string id) => All<ToggleButton>(tabBody[Tr("Animações")]).First(b => b.Content is StackPanel p && p.Children[1] is TextBlock t && t.Text == id); ToggleButton Face(string f) => All<ToggleButton>(tabBody[Tr("Animações")]).First(b => b.Content as string == f);
+        int a0 = AnimsOf("Nome").Count; foreach (var x in AnimsOf("Nome")) x.Remove(); BuildProps(); Hit(Anim("Fly")); yield return ("a galeria cria a animação no começo da etapa", AnimsOf("Nome").Count == 1 && AnimsOf("Nome")[0].Name == "Fly" && Num(AnimsOf("Nome")[0], "Delay") == 0 && time == .9 && Anim("Fly").IsChecked == true);
+        Hit(Anim("Reveal")); Hit(Face("→")); yield return ("escolher outra troca o tipo, e as setas mudam a direção", AnimsOf("Nome").Count == 1 && AnimsOf("Nome")[0].Name == "Reveal" && Str(AnimsOf("Nome")[0], "Direction") == "Right"); Hit(Face("2")); Hit(Anim("Fade")); yield return ("o segundo lugar soma outra animação", AnimsOf("Nome").Select(x => x.Name.LocalName).SequenceEqual(new[] { "Reveal", "Fade" })); SnapWindow(Path.Combine(dir, "galeria.png"));
+        Hit(Face("1")); Hit(Anim("None")); yield return ("None tira só a do lugar escolhido", AnimsOf("Nome").Single().Name == "Fade");
+
+        // ---- letra por letra, com e sem fade
+        ToggleButton Quick(string n) => All<ToggleButton>(tabBody[Tr("Animações")]).First(b => b.Content as string == n); foreach (var board in new[] { "TransitionIn", "TransitionOut" })
+        {
+            SetDoc(TitleDoc.New(), null); foreach (var x in new[] { "Painel", "Marca", "Cargo" }) { Select(O(x)); Delete(); } foreach (var b in new[] { "TransitionIn", "TransitionOut" }) { foreach (var q in KeyProps) SetTrack(O("Nome"), b, q.Id, new()); foreach (var x in AnimsOf("Nome", b)) x.Remove(); }
+            tabs.SelectedIndex = 3; sbBox.SelectedIndex = Array.FindIndex(Boards, b => b.Id == board); Select(O("Nome")); bool leave = board == "TransitionOut"; var still0 = Pic(); string say = leave ? Tr("saída") : Tr("entrada");
+            foreach (var (fx, name, _) in TextAnim.Quick)
+            {
+                Hit(Quick(name)); double step = Num(TextAnim.Of(O("Nome"), board), "Step"), last = TextAnim.End(O("Nome"), board); int same = Program.Diff(Pic(board, step * 6 + .005), Pic(board, step * 7 - .005)), next = Program.Diff(Pic(board, step * 6 + .005), Pic(board, step * 7 + .005));
+                int d0 = Program.Diff(Pic(board, -.001), still0), d1 = Program.Diff(Pic(board, last), still0); yield return ($"{name}, {say}: botão marcado, começo e fim certos ({d0} e {d1})", Quick(name).IsChecked == true && (leave ? d0 < 30 && d1 > 1000 : d0 > 1000 && d1 < 30));
+                yield return ($"{name}, {say}: {(fx == "Type" ? "letra fica parada até a próxima, sem meio-termo" : "letra muda aos poucos")} ({same} e {next} pixels)", fx == "Type" ? same == 0 && next > 50 : same > 50);
+                if (!leave) SnapWindow(Path.Combine(dir, $"letra-{fx}.png"));
+            }
+            Hit(Quick(TextAnim.Quick[1].Name)); yield return ($"clicar de novo tira a animação da {say}", TextAnim.Of(O("Nome"), board) == null);
+        }
+        sbBox.SelectedIndex = 0; Edit(() => TextAnim.SetQuick(O("Nome"), "TransitionIn", "Type"), true); yield return ("a exportação avisa que o vMix não repete letra por letra", doc.Losses().Any(x => Said(x, "por letra"))); SetDoc(TitleDoc.New(), null);
+
+        // ---- tocar sem sair da aba
+        tabs.SelectedIndex = 0; bool still = showStatic; Preview("TransitionOut"); bool play = timer.IsEnabled && !showStatic && storyboard == "TransitionOut"; var end = DateTime.Now.AddSeconds(6); while (timer.IsEnabled && DateTime.Now < end) Pump(.05); yield return ("tocar a saída e voltar ao título parado", still && play && !timer.IsEnabled && showStatic && tabs.SelectedIndex == 0); sbBox.SelectedIndex = 0;
+        Select(O("Nome")); SnapWindow(Path.Combine(dir, "inicio.png")); Select(null); SnapWindow(Path.Combine(dir, "nada.png")); dirty = false;
+    }
+}

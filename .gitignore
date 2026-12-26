@@ -1,0 +1,15 @@
+# Só entra o que está liberado aqui. Compilações, GCs e anotações ficam no computador.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/docs/
+!/Faixa/
+!/Instalador/
+/Faixa/bin/
+/Faixa/obj/
+/Instalador/*
+!/Instalador/Instalador.cs
+!/Instalador/Instalador.manifest
+!/Instalador/montar.ps1
+!/Instalador/icone.png

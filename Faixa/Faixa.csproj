@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Faixa</AssemblyName>
+    <RootNamespace>Faixa</RootNamespace>
+    <Version>1.5.0</Version>
+    <Product>Faixa</Product>
+    <AssemblyTitle>Faixa</AssemblyTitle>
+    <ApplicationIcon>Faixa.ico</ApplicationIcon>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>
